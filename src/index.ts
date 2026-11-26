@@ -1,16 +1,12 @@
-import { buildPrompt, search } from "./retrieve.ts";
+import OpenAI from "openai";
+const client = new OpenAI({
+  baseURL: 'https://api.deepseek.com',
+  apiKey: 'sk-f2996a3a71594db1815df5072a78f0d5',
+});
 
-const query = process.argv[2] ?? "买的东西什么时候能把钱退回来？";
-const hits = search(query, 2);
+const response = await client.responses.create({
+  model: "deepseek-flash",
+  input: "你好,你是谁?你在哪里?",
+});
 
-console.log(`问题: ${query}`);
-console.log("");
-console.log("检索到的近邻（score 越高越相似）:");
-for (const hit of hits) {
-  console.log(`- [${hit.score.toFixed(3)}] (${hit.doc}) ${hit.text}`);
-}
-
-console.log("");
-console.log("—— 即将送给模型的上下文 ——");
-console.log("");
-console.log(buildPrompt(query, hits));
+console.log(response.output_text);

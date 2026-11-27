@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>代码助手</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, "Microsoft YaHei", sans-serif; background: #f5f6f8; color: #1f2328; }
+    main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
+    h1 { font-size: 20px; margin: 0 0 16px; }
+    textarea { width: 100%; height: 220px; padding: 12px; font: 14px/1.5 Consolas, monospace; border: 1px solid #d0d7de; border-radius: 8px; resize: vertical; }
+    .bar { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+    button { padding: 8px 16px; border: 0; border-radius: 6px; font-size: 14px; cursor: pointer; background: #2563eb; color: #fff; }
+    button.secondary { background: #059669; }
+    button.stop { background: #dc2626; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .count { margin-left: auto; font-size: 12px; color: #667085; }
+    .status { font-size: 13px; color: #667085; }
+    .error { display: none; margin: 12px 0; padding: 10px 12px; border: 1px solid #fca5a5; background: #fef2f2; color: #b91c1c; border-radius: 6px; font-size: 14px; }
+    .error.show { display: block; }
+    .notice { display: none; margin: 12px 0; padding: 10px 12px; border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; border-radius: 6px; font-size: 14px; }
+    .notice.show { display: block; }
+    #output { min-height: 160px; padding: 12px; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+    #output:empty::before { content: "结果会显示在这里"; color: #9aa4b2; }
+    #output.streaming::after { content: "▍"; animation: blink 1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>代码助手</h1>
+  <textarea id="code" maxlength="10000" placeholder="粘贴代码（最多 10000 字符）"></textarea>
+  <div class="bar">
+    <button id="explainBtn">解释代码</button>
+    <button id="testBtn" class="secondary">生成测试建议</button>
+    <button id="stopBtn" class="stop" disabled>停止生成</button>
+    <span class="status" id="status"></span>
+    <span class="count" id="count">0 / 10000</span>
+  </div>
+  <div id="error" class="error" role="alert"></div>
+  <div id="notice" class="notice"></div>
+  <div id="output" aria-live="polite"></div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const codeEl = $("code"), outputEl = $("output"), errorEl = $("error"), noticeEl = $("notice");
+  const statusEl = $("status"), explainBtn = $("explainBtn"), testBtn = $("testBtn"), stopBtn = $("stopBtn");
+
+  // 页面若单独打开（file://）则默认指向本机后端；由后端 "/" 提供时用同源。
+  const API_BASE = location.protocol === "file:" ? "http://127.0.0.1:8000" : "";
+  const ENDPOINTS = { explain: "/api/explain/stream", tests: "/api/tests/stream" };
+
+  let controller = null;
+
+  codeEl.addEventListener("input", () => { $("count").textContent = `${codeEl.value.length} / 10000`; });
+
+  function setBusy(busy) {
+    explainBtn.disabled = testBtn.disabled = busy;
+    stopBtn.disabled = !busy;
+    outputEl.classList.toggle("streaming", busy);
+  }
+  function showError(msg) { errorEl.textContent = msg; errorEl.classList.add("show"); }
+  function showNotice(msg) { noticeEl.textContent = msg; noticeEl.classList.add("show"); }
+  function clearMessages() { errorEl.classList.remove("show"); noticeEl.classList.remove("show"); }
+
+  // 处理非 2xx 响应（FastAPI 校验错误、网关错误等）
+  async function httpErrorMessage(res) {
+    let detail = "";
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") detail = data.detail;
+      else if (Array.isArray(data.detail) && data.detail[0]) detail = data.detail[0].msg || "";
+    } catch (_) { /* 非 JSON */ }
+    if (res.status === 422) return `输入不合法：${detail || "代码不能为空且不超过 10000 字符"}`;
+    if (res.status === 404) return "后端接口不存在，请确认后端已更新并重启";
+    if (res.status === 502 || res.status === 503 || res.status === 504) return `后端服务不可用（${res.status}），请稍后重试`;
+    if (res.status >= 500) return `后端内部错误（${res.status}）${detail ? "：" + detail : ""}`;
+    return `请求失败（${res.status}）${detail ? "：" + detail : ""}`;
+  }
+
+  async function run(kind) {
+    const code = codeEl.value;
+    if (!code.trim()) { showError("请先输入代码"); return; }
+
+    clearMessages();
+    outputEl.textContent = "";
+    statusEl.textContent = kind === "tests" ? "正在生成测试建议…" : "正在解释…";
+    controller = new AbortController();
+    setBusy(true);
+
+    let finished = false, failed = false;
+    try {
+      const res = await fetch(API_BASE + ENDPOINTS[kind], {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(await httpErrorMessage(res));
+      if (!res.body) throw new Error("浏览器不支持流式响应");
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const handle = (block) => {
+        const data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
+        if (!data) return;
+        let ev;
+        try { ev = JSON.parse(data); } catch (_) { return; }
+        if (ev.type === "delta") outputEl.textContent += ev.text;
+        else if (ev.type === "done") finished = true;
+        else if (ev.type === "error") { failed = true; showError(ev.message || "后端返回未知错误"); }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop();
+        blocks.forEach(handle);
+      }
+      if (buffer.trim()) handle(buffer);
+
+      if (!finished && !failed) showError("连接意外中断，输出可能不完整");
+    } catch (err) {
+      if (err.name === "AbortError") {
+        showNotice("已停止生成，以上为已收到的部分内容");
+        failed = true;
+      } else if (err instanceof TypeError) {
+        showError("无法连接后端，请确认服务已启动（uvicorn api:app --app-dir src）");
+        failed = true;
+      } else {
+        showError(err.message);
+        failed = true;
+      }
+    } finally {
+      controller = null;
+      setBusy(false);
+      statusEl.textContent = finished && !failed ? "完成" : "";
+    }
+  }
+
+  explainBtn.addEventListener("click", () => run("explain"));
+  testBtn.addEventListener("click", () => run("tests"));
+  stopBtn.addEventListener("click", () => controller && controller.abort());
+</script>
+</body>
+</html>

@@ -1,0 +1,171 @@
+import { memo } from 'react';
+import { FlowConnection, FlowNodeItem } from '@/mgr/flow/types';
+import { SelectedItem, useFlowStore } from '../store';
+import { IuseFlowOptions } from '../store/useFlow';
+import { NodeItemExt4MutiDrag } from '../store/useMutiDrag';
+import NodeItem, { INodeItemProps } from './NodeItem';
+
+export interface INodeItemViewProps extends Pick<INodeItemProps, 'isNew' | 'zoom'> {
+  nodeId: string;
+  node?: FlowNodeItem;
+}
+
+// 单个
+export function NodeItemView({ nodeId, node, ...others }: INodeItemViewProps) {
+  const {
+    renameNode,
+    setNodePosition,
+    selectedItem,
+    setSeletedItem,
+    setSelectedItem2,
+    addNewNode,
+    previewLinksRef,
+    addLinksByPreview,
+    options,
+    getNodeById,
+    portDifNode,
+    delta,
+    isMutiSelect,
+    setDelta,
+    pointMap,
+    dragType,
+    setDragType,
+    draggingId,
+    setDraggingId,
+    resetMutiDrag,
+    setPointMap,
+    getPoint,
+  } = useFlowStore();
+
+  const nodeData = node || getNodeById(nodeId);
+  if (!nodeData) {
+    return null;
+  }
+
+  return (
+    <NodeItem
+      {...others}
+      delta={delta}
+      setDraggingId={setDraggingId}
+      resetMutiDrag={resetMutiDrag}
+      setPointMap={setPointMap}
+      getPoint={getPoint}
+      pointMap={pointMap}
+      setDelta={setDelta}
+      dragType={dragType}
+      setDragType={setDragType}
+      draggingId={draggingId}
+      isMutiSelect={isMutiSelect}
+      node={nodeData}
+      portDifNode={portDifNode}
+      renameNode={renameNode}
+      setNodePosition={setNodePosition}
+      selectedItem={selectedItem}
+      setSeletedItem={setSeletedItem}
+      setSelectedItem2={setSelectedItem2}
+      addNewNode={addNewNode}
+      previewLinksRef={previewLinksRef}
+      addLinksByPreview={addLinksByPreview}
+      options={options}
+    />
+  );
+}
+
+type INodeItemsPropsExt = Pick<INodeItemProps, 'onDrag' | 'onStop' | 'portDifNode'> & NodeItemExt4MutiDrag;
+
+interface INodeItemsProps extends INodeItemsPropsExt {
+  nodeIds: string[];
+  getNodeById: (nodeId: string) => FlowNodeItem | undefined;
+  renameNode: (id: string, name: string) => void;
+  setNodePosition: (nodeId: string, x: number, y: number) => Promise<void>;
+  selectedItem: SelectedItem[];
+  setSeletedItem: React.Dispatch<React.SetStateAction<SelectedItem[]>>;
+  setSelectedItem2: (item: SelectedItem, additional: boolean) => void;
+  previewLinksRef: React.MutableRefObject<FlowConnection[]>;
+  addLinksByPreview: () => void;
+  options: IuseFlowOptions;
+  zoom: number;
+  addNewNode: () => Promise<void>;
+}
+
+function NodeItems({  nodeIds, getNodeById, selectedItem, setSelectedItem2, ...others }: INodeItemsProps) {
+  return (
+    <>
+      {nodeIds.map((nodeId) => {
+        const node = getNodeById(nodeId);
+        if (!node) {
+          return null;
+        }
+
+        return (
+          <NodeItem
+            selectedItem={selectedItem}
+            setSelectedItem2={setSelectedItem2}
+            key={nodeId}
+            node={node}
+            {...others}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+const NodeItemsMemo = memo(NodeItems);
+
+export type INodeItemsViewProps = Pick<INodeItemsProps, 'onDrag' | 'onStop' | 'nodeIds' | 'zoom'>;
+
+// 多个，列表
+export function NodeItemsView(props: INodeItemsViewProps) {
+  const {
+    renameNode,
+    setNodePosition,
+    selectedItem,
+    setSeletedItem,
+    setSelectedItem2,
+    addNewNode,
+    previewLinksRef,
+    addLinksByPreview,
+    options,
+    getNodeById,
+    portDifNode,
+    delta,
+    isMutiSelect,
+    setDelta,
+    pointMap,
+    dragType,
+    setDragType,
+    draggingId,
+    setDraggingId,
+    resetMutiDrag,
+    setPointMap,
+    getPoint,
+  } = useFlowStore();
+  return (
+    <NodeItemsMemo
+      {...props}
+      delta={delta}
+      setDraggingId={setDraggingId}
+      resetMutiDrag={resetMutiDrag}
+      setPointMap={setPointMap}
+      getPoint={getPoint}
+      pointMap={pointMap}
+      setDelta={setDelta}
+      dragType={dragType}
+      setDragType={setDragType}
+      draggingId={draggingId}
+      isMutiSelect={isMutiSelect}
+      portDifNode={portDifNode}
+      renameNode={renameNode}
+      setNodePosition={setNodePosition}
+      selectedItem={selectedItem}
+      setSeletedItem={setSeletedItem}
+      setSelectedItem2={setSelectedItem2}
+      addNewNode={addNewNode}
+      previewLinksRef={previewLinksRef}
+      addLinksByPreview={addLinksByPreview}
+      options={options}
+      getNodeById={getNodeById}
+    />
+  );
+}

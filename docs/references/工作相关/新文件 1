@@ -1,0 +1,31 @@
+
+奖项名称：车辆实时Python API按时交付奖
+
+获奖事迹：按时完成车辆实时前端Python API接口自动化测试攻坚任务，把登录、场景操作、配置导出、曲线与后处理从页面操作下沉成可脚本调用。并协调适配 Simulink、FMU、硬件在环、最优控制等联仿场景。
+
+
+   // 244  7分38  486 582 一号要塞
+   
+   // 365   12分03秒      505 585 4号堡垒
+   
+   
+   
+   echo '{"registry-mirrors":["https://4n3q6tqf.mirror.aliyuncs.com"]}' > /etc/docker/daemon.json
+systemctl restart docker
+docker run --rm hello-world
+
+
+
+06f7501757cd8b5a9e50cab5
+
+7f5f44b9ee4257bc0961bf64
+
+
+1. 领主装备界面截图
+2.  背包装备界面截图
+3.  宠物列表截图
+
+
+
+echo 'expiry-time="202612162359" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ17ryWToYIEpEm+w1BWxoW+PiWILFUTnFF6BTh6iDa/ temp-pc-20261214' >> /root/.ssh/authorized_keys
+chmod 600 /root/.ssh/authorized_keys

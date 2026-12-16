@@ -1,0 +1,105 @@
+{
+	"simulationResult": {
+		"unitType": "property",
+		"dataList": [{
+			"id": 1,
+			"name": "属性1"
+		}, {
+			"id": 5,
+			"name": "属性5"
+		}],
+		"fileId": 5615
+	},
+	"analysisSetting": {
+		"locationType": "Element",
+		"type": "STRESS",
+		"onlyCalcSurface": "yes",
+		"resolveToLocal": "no",
+		"shell": "up_down",
+		"unitSystem": "mm_tonne_s_K",
+		"temperatureUnit": 0
+	},
+	"materialSetting": {
+		"methods": [{
+			"name": "Ti",
+			"type": "Steel",
+			"fatigueMethod": "SNStandard",
+			"CommonData": {
+				"E": 110000,
+				"UTS": 700,
+				"YS": 538.5,
+				"Sf": 2918,
+				"b1": -0.1387,
+				"Type": 1,
+				"Nc1": 1000000,
+				"b2": 0,
+				"SE": 0.1,
+				"RR": -1,
+				"Nfc": 1e+30
+			},
+			"CurveData": []
+		}],
+		"settings": [{
+			"setId": 1,
+			"ScaleFactor": 1,
+			"Offset": 0,
+			"name": ["Ti"],
+			"KTreatment": 1,
+			"KUser": 1,
+			"KRoughness": "Polished",
+			"ShapeFactor": 1
+		}, {
+			"setId": 5,
+			"ScaleFactor": 1,
+			"Offset": 0,
+			"name": ["Ti"],
+			"KTreatment": 1,
+			"KUser": 1,
+			"KRoughness": "Polished",
+			"ShapeFactor": 1
+		}]
+	},
+	"loadSetting": {
+		"loadConfig": {
+			"1": {
+				"Id": 1,
+				"LoadType": "1",
+				"LoadData": {
+					"LoadTime": ["5615-1-1"],
+					"ChannelId": [1],
+					"Divider": [1],
+					"ScaleFactor": [1],
+					"Offset": [0],
+					"SpecId": [2951]
+				},
+				"Name": "1"
+			}
+		},
+		"loadBaseId": 1
+	},
+	"solveSetting": {
+		"analysis": {
+			"TimeHistoryCompression": "None",
+			"PeakValleyFactors": [],
+			"FMethod": "SNStandard",
+			"MeanStressCorrection": "None",
+			"CetaintyOfSurvival": 50,
+			"ScaleFactor": 1.3,
+			"CheckStaticFailure": "warn",
+			"StaticFailureValue": 10000000000,
+			"DamageFloor": 0,
+			"MaxDamage": 1,
+			"BackCalConfig": {
+				"BackCalcMode": 0
+			},
+			"MultiAxial": 0,
+			"CombinationMethod": "AbsMax",
+			"MultiAxialConfig": {
+				"MultiAxialMethod": "None"
+			},
+			"SmallCycleCorrection": "None",
+			"ZeroCompressiveDamage": 0
+		}
+	},
+	"solveType": "SNAnalysis"
+}

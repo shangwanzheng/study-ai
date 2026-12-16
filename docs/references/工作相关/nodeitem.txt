@@ -1,0 +1,428 @@
+import { Input } from 'antd';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import icon_lock from '@/assets/icon_lock.svg';
+import { usePSLocale } from '@/i18n';
+import { ResourceManager } from '@/mgr/flow/resourceManager';
+import { FlowConnection, FlowNodeItem, NodeType } from '@/mgr/flow/types';
+import { useGlobalStore } from '@/store/global';
+import { SharedWorkerMgr, SharedWorkerMsg } from '@/sw/sharedworkerMgr';
+import { joinImageBaseUrl } from '@/utils/utils';
+import { ControlPosition, Draggable, DraggableData, DraggableEvent } from '../Draggable';
+import NodeMenu from '../FlowMenu/NodeMenu';
+import { LinkItemView } from '../LinkItem/LinkItem';
+import NodePorts from '../NodePort';
+import { IDifPoint, SelectedItem } from '../store';
+import { IuseFlowOptions } from '../store/useFlow';
+import { NodeItemExt4MutiDrag } from '../store/useMutiDrag';
+import { StopPropagationFunc, getAutoPreConnections, getNodeDomId, getPositionByPortId } from '../utils';
+import styled from './NodeItem.less';
+
+export interface INodeItemProps extends NodeItemExt4MutiDrag {
+  node: FlowNodeItem;
+  isNew?: boolean;
+  portDifNode: Map<string, IDifPoint>;
+  onDrag?: (node: FlowNodeItem, newPos: { pos_x: number; pos_y: number }) => void;
+  onStop?: (node: FlowNodeItem) => void;
+  renameNode: (id: string, name: string) => void;
+  setNodePosition: (nodeId: string, x: number, y: number) => Promise<void>;
+  selectedItem: SelectedItem[];
+  setSeletedItem: React.Dispatch<React.SetStateAction<SelectedItem[]>>;
+  setSelectedItem2: (item: SelectedItem, additional: boolean) => void;
+  addNewNode: () => Promise<void>;
+  previewLinksRef: React.MutableRefObject<FlowConnection[]>;
+  addLinksByPreview: () => void;
+  options: IuseFlowOptions;
+  zoom: number;
+}
+
+const multiStyled = {
+  nodeWrapper: `${styled.nodeWrapper} ${styled.nodeMultibody}`,
+  nodeName: `${styled.nodeName} ${styled.nodeNameMultibody}`,
+};
+
+const NodeItem = ({
+  node,
+  isNew,
+  portDifNode,
+  onDrag,
+  onStop,
+  renameNode,
+  setNodePosition,
+  selectedItem,
+  setSeletedItem,
+  setSelectedItem2,
+  addNewNode,
+  previewLinksRef,
+  addLinksByPreview,
+  options,
+  zoom,
+  isMutiSelect,
+  delta,
+  setDelta,
+  dragType,
+  setDragType,
+  resetMutiDrag,
+  setDraggingId,
+  setPointMap,
+  draggingId,
+  getPoint,
+}: INodeItemProps) => {
+  const { t } = usePSLocale();
+  const [position, setPosition] = useState<ControlPosition>({ x: 0, y: 0 });
+  const [previewLinks, setPreviewLinks] = useState<(FlowConnection & { extra: FlowNodeItem })[]>([]);
+  const [requesting, setRequesting] = useState(false);
+  const startData = useRef<DraggableData>();
+  const nodeRef = useRef<HTMLDivElement>(null);
+  const percentRef = useRef<number>(0);
+  const [rename, setRename] = useState(false);
+  const [inputVal, setInputVal] = useState(node.name);
+  const [modelSnapshot, setModelSnapshot] = useState<string>();
+  const { permissions, messageApi } = useGlobalStore();
+
+  const isMultibody = node.type === NodeType.PhyMultibody;
+  const styles = isMultibody ? { ...styled, ...multiStyled } : styled;
+  const leftPorts = node.ports.filter(({ position }) => position === 'left');
+  const rightPorts = node.ports.filter(({ position }) => position === 'right');
+  const topLeftPorts = node.ports.filter(({ position }) => position === 'top-left');
+  const topRightPorts = node.ports.filter(({ position }) => position === 'top-right');
+  const topPorts = [...topLeftPorts, ...topRightPorts];
+  const isRunning = requesting || node.status === 'RUNNING' || node.status === 'WAITING';
+  const [isHover, setIsHover] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null); // 添加延迟隐藏计时器引用
+  const nodeItemRef = useRef<HTMLDivElement>(null); // 节点元素引用
+  const selectedInfo = selectedItem.find((item) => item.type === 'node' && (item.value as FlowNodeItem).id === node.id);
+
+  /**
+   * 新节点先不显示
+   * 双击新建节点，在画布中心位置添加，计算好位置后再显示
+   * 托拽添加新节点，要先添加预连线
+   */
+  useEffect(() => {
+    if (isNew) {
+      addNewNode();
+    }
+  }, [isNew, addNewNode]);
+
+  useEffect(() => {
+    if (isMutiSelect && selectedInfo && dragType !== 'pending' && draggingId !== node.id) {
+      // 当处于多选模式下 且节点被选中 但是不在拖拽，应该同步移动
+      setPosition(delta);
+      if (dragType === 'end') {
+        // setPosition(delta);
+        const data = position;
+        const startPoint = getPoint(node.id);
+        const translateX = data.x - (startPoint?.x || 0);
+        const translateY = data.y - (startPoint?.y || 0);
+        //移动距离小于1认为是没移动
+        if (Math.abs(position.x) > 1 || Math.abs(position.y) > 1) {
+          setPosition({ x: 0, y: 0 }); //重置Draggable的位置
+          setNodePosition(node.id, translateX, translateY); //更新node节点的位置
+          addLinksByPreview(); //添加预连线
+          setPreviewLinks([]);
+          resetMutiDrag();
+          onStop && onStop(node);
+        }
+      } else {
+        setPosition(delta);
+      }
+    }
+  }, [selectedInfo, delta, isMutiSelect, dragType]);
+
+  useEffect(() => {
+    if (!isRunning) {
+      if (nodeRef.current) {
+        nodeRef.current.style.background = '#fff';
+        nodeRef.current.children[0].setAttribute('style', 'background: transparent');
+        percentRef.current = 0;
+      }
+      return;
+    }
+    const Color = 'rgba(49, 203, 195, 0.08)';
+    const interval = setInterval(() => {
+      percentRef.current += 5;
+      if (percentRef.current > 100) {
+        percentRef.current = 0;
+      } else if (nodeRef.current) {
+        nodeRef.current.children[0].setAttribute(
+          'style',
+          `background: linear-gradient(to right, ${Color} 0%, ${Color} ${percentRef.current || 2}%, #fff ${percentRef.current || 2}%, #fff 100%)`,
+        );
+      }
+    }, 500);
+    return () => interval && clearInterval(interval);
+  }, [isRunning]);
+
+  const hasMultiPermission = useMemo(() => {
+    return permissions?.find((p: any) => p.code === 'simulation_general_multi')?.showable || false;
+  }, [permissions]);
+
+  const handleStart = (e: DraggableEvent, data: DraggableData) => {
+    console.log('🚀 ~ handleStart ~ data:', data);
+    e?.stopPropagation();
+    startData.current = data;
+    setDragType('start');
+    setDraggingId(node.id);
+    setPointMap(node.id, data);
+  };
+
+  const handleDrag = (e: DraggableEvent, data: DraggableData) => {
+    e.stopPropagation();
+    setPosition({ x: data.x, y: data.y });
+    if (isMutiSelect) {
+      setDragType('draging');
+      setDelta({ x: data.x, y: data.y });
+    }
+    console.log('🚀 ~ handleStart ~ data:', data);
+    const translateX = data.x - (startData.current?.x || 0);
+    const translateY = data.y - (startData.current?.y || 0);
+    const pos_x = (node.pos_x || 0) + translateX;
+    const pos_y = (node.pos_y || 0) + translateY;
+    const preLinks = getAutoPreConnections({ ...node, pos_x, pos_y });
+    previewLinksRef.current = preLinks;
+    setPreviewLinks(preLinks);
+    onDrag && onDrag(node, { pos_x, pos_y });
+  };
+
+  const handleStop = (e: DraggableEvent, data: DraggableData) => {
+    console.log('🚀 ~ NodeItem ~ data:', data);
+    const translateX = data.x - (startData.current?.x || 0);
+    const translateY = data.y - (startData.current?.y || 0);
+    if (isMutiSelect) {
+      setDragType('end');
+      setDelta({ x: data.x, y: data.y });
+    }
+    //移动距离小于1认为是没移动
+    if (Math.abs(position.x) > 1 || Math.abs(position.y) > 1) {
+      setPosition({ x: 0, y: 0 }); //重置Draggable的位置
+      setNodePosition(node.id, translateX, translateY); //更新node节点的位置
+      addLinksByPreview(); //添加预连线
+      setPreviewLinks([]);
+      resetMutiDrag();
+      onStop && onStop(node);
+    }
+    // set;
+  };
+
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (isMutiSelect && (e.shiftKey || e.ctrlKey)) {
+      setSelectedItem2({ type: 'node', value: node }, true);
+    }
+    if (!isMutiSelect) {
+      setSelectedItem2({ type: 'node', value: node }, e.shiftKey || e.ctrlKey);
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    // 屏幕点
+    const ctxMenu = { posX: e.clientX, posY: e.clientY };
+    // const ctxMenu = { posX: e.clientX - (rect?.x || 0) + 5, posY: e.clientY - (rect?.y || 0) };
+
+    // 转成画布点
+
+    // 右键选中，并显示菜单
+    setSelectedItem2({ type: 'node', value: node, ctxMenu }, false);
+  };
+
+  const handleDoubleClick = () => {
+    // 判断是否购买多体
+    if (hasMultiPermission) {
+      options.onNodeDoubleClick && options.onNodeDoubleClick(node);
+    } else {
+      messageApi.info(t('请联系管理员开通功能'));
+    }
+  };
+
+  const getNodeClass = () => {
+    const nodeClass = selectedInfo ? `${styles.nodeWrapper} ${styles.selected}` : styles.nodeWrapper;
+    if (isRunning) {
+      return `${nodeClass} ${styles.statusRunning}`;
+    } else if (node.status === 'FINISHED') {
+      return `${nodeClass} ${styles.statusSuccess}`;
+    } else if (node.status === 'ERROR') {
+      return `${nodeClass} ${styles.statusError}`;
+    }
+    return `flow-node ${nodeClass}`;
+  };
+  const saveName = () => {
+    renameNode(node.id, inputVal);
+    setRename(false);
+  };
+  const valueChange = (e: any) => {
+    setInputVal(e.target.value);
+  };
+  const showRename = () => {
+    setRename(true);
+  };
+
+  const getModelSnapshot = () => {
+    const modelProjectId = node.multibodyProjectId;
+    if (modelProjectId) {
+      // snapshot路径始终不变，时间戳参数是为了防止使用缓存的图片
+      const snapshotUrl = joinImageBaseUrl(`/project/${modelProjectId}/imgs/snapshot.png?t=${Date.now()}`);
+      setModelSnapshot(snapshotUrl);
+    }
+  };
+
+  /** 工具栏改悬浮 */
+  const handleMouseEnter = () => {
+    // 如果有延迟隐藏计时器，清除它
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    setIsHover(true);
+  };
+  const handleMouseLeave = (e: React.MouseEvent) => {
+    if (e.relatedTarget === window) {
+      // fix:Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'
+      setIsHover(false);
+      return;
+    }
+    // 检查鼠标是否移动到了菜单上
+    if (menuRef.current?.contains && e.relatedTarget instanceof Node && menuRef.current.contains(e.relatedTarget)) {
+      return; // 如果是，不隐藏菜单
+    }
+
+    // 添加延迟隐藏，给用户时间移动到菜单
+    hoverTimeoutRef.current = setTimeout(() => {
+      setIsHover(false);
+    }, 300); // 300ms延迟足够用户移动鼠标到菜单
+  };
+
+  // 添加菜单鼠标进入处理函数
+  const handleMenuMouseEnter = () => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    setIsHover(true);
+  };
+
+  useEffect(() => {
+    if (isMultibody) {
+      getModelSnapshot();
+    }
+  }, []);
+
+  /**
+  工作流页面还不能接受客户端消息，目前通过在workbench接受消息，SharedWorker共享消息替代
+  */
+  useEffect(() => {
+    if (!isMultibody) return;
+    const swm = SharedWorkerMgr.getInstance();
+    const msgListener: (msg: SharedWorkerMsg) => void = ({ msg }) => {
+      if (msg.action === 'Web_Update_Snapshot') {
+        if (node.multibodyProjectId === msg.projectId) {
+          getModelSnapshot();
+        }
+      }
+    };
+    swm.addMsgListener(msgListener);
+    return () => {
+      swm.removeMsgListener(msgListener);
+    };
+  }, []);
+
+  return (
+    <>
+      <Draggable onStart={handleStart} onDrag={handleDrag} onStop={handleStop} scale={zoom} position={position}>
+        <div
+          ref={nodeItemRef}
+          className={styles.nodeBox}
+          onClick={handleClick}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
+          style={{ zIndex: selectedInfo ? 9 : undefined }}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+        >
+          <div
+            aria-label={node.id}
+            ref={nodeRef}
+            id={getNodeDomId(node.id)}
+            className={getNodeClass()}
+            style={{ left: `${node.pos_x}px`, top: `${node.pos_y}px`, visibility: isNew ? 'hidden' : 'visible' }}
+          >
+            <div className={styles.nodePercent}></div>
+            {isHover && (
+              <div ref={menuRef} onMouseEnter={handleMenuMouseEnter}>
+                <NodeMenu
+                  zoom={zoom}
+                  showRename={showRename}
+                  node={node}
+                  type={selectedInfo?.ctxMenu ? 'ctxMenu' : 'click'}
+                  position={{ x: selectedInfo?.ctxMenu?.posX || 0, y: selectedInfo?.ctxMenu?.posY || 0 }}
+                  requesting={requesting}
+                  setRequesting={setRequesting}
+                />
+              </div>
+            )}
+            <div className={styles.portsLeft}>
+              <NodePorts ports={leftPorts} isMultibody={isMultibody} position="left" node={node} isSelected={!!selectedInfo} />
+            </div>
+            {node.html ? (
+              <div className={styles.nodeContent} dangerouslySetInnerHTML={{ __html: node.html }} />
+            ) : (
+              <div
+                className={`${styles.nodeContent} ${node.type === NodeType.PhyMultibody ? styles.phyMultibody : node.type === NodeType.Suite ? styles.Suite : styles.normal}`}
+              >
+                <img src={isMultibody && modelSnapshot ? modelSnapshot : ResourceManager.getIcon(node.icon)} />
+                {/* <img src={ResourceManager.getIcon(node.icon)} /> */}
+                {!hasMultiPermission && node.type === NodeType.PhyMultibody && <img src={icon_lock} style={{ width: '12px', top: 'auto', bottom: '15px' }} />}
+              </div>
+            )}
+
+            <div className={styles.portsRight}>
+              <NodePorts ports={rightPorts} isMultibody={isMultibody} position="right" node={node} isSelected={!!selectedInfo} />
+            </div>
+            {topPorts.length > 0 && (
+              <div id="topPorts" className={styles.portsTop}>
+                <NodePorts ports={topPorts} isMultibody={isMultibody} position="top" node={node} isSelected={!!selectedInfo} />
+              </div>
+            )}
+            {rename ? (
+              <Input
+                autoFocus
+                className={styles.nameInput}
+                value={inputVal}
+                onChange={valueChange}
+                onBlur={saveName}
+                onPressEnter={saveName}
+                onMouseDown={StopPropagationFunc}
+                onKeyUp={StopPropagationFunc}
+              />
+            ) : (
+              <div className={styles.nodeName} style={{ width: isMultibody ? '140px' : '156px' }} onDoubleClick={() => setRename(true)}>
+                <div className={styles.nameEllipsis}>{node.name}</div>
+              </div>
+            )}
+          </div>
+        </div>
+      </Draggable>
+      {previewLinks.map((link) => {
+        const line = {
+          start: getPositionByPortId(link.outputId, portDifNode, link.extra),
+          end: getPositionByPortId(link.inputId, portDifNode, link.extra),
+        };
+        return (
+          <LinkItemView
+            key={`${link.inputId}-${link.outputId}`}
+            link={link}
+            line={line}
+            isPreview
+            selectedItem={selectedItem}
+            setSeletedItem={setSeletedItem}
+            setSelectedItem2={setSelectedItem2}
+          />
+        );
+      })}
+    </>
+  );
+};
+
+export default memo(NodeItem);
